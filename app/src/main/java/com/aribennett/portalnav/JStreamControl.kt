@@ -3,6 +3,7 @@ package com.aribennett.portalnav
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.app.NotificationManager
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.browse.MediaBrowser
@@ -26,10 +27,29 @@ class JStreamControl(private val context: Context) {
         val audio = context.getSystemService(AudioManager::class.java)
         if (audio.mode != AudioManager.MODE_NORMAL) return
         if (command == "louder" || command == "quieter") {
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,
-                if (command == "louder") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
-                0)
-            volumeFeedback.play()
+            val notifications = context.getSystemService(NotificationManager::class.java)
+            val originalFilter = notifications.currentInterruptionFilter
+            try {
+                // Portal's relative adjustment path attempts a ringer-mode change
+                // during scheduled DND. Set only the media index instead.
+                val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val step = if (command == "louder") 1 else -1
+                val target = (before + step).coerceIn(
+                    audio.getStreamMinVolume(AudioManager.STREAM_MUSIC),
+                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                // Portal couples media and ringer volume. Retain the user's DND
+                // filter if the firmware changes it while applying the media index.
+                if (notifications.isNotificationPolicyAccessGranted &&
+                    originalFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN &&
+                    notifications.currentInterruptionFilter != originalFilter) {
+                    notifications.setInterruptionFilter(originalFilter)
+                }
+                Log.i(TAG, "Media volume: $before -> ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}")
+                volumeFeedback.play()
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Media volume change blocked by device policy", e)
+            }
             return
         }
         if (command !in setOf("play", "pause", "change station") || busy) return
