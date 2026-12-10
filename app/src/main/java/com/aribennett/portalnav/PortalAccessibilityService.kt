@@ -22,8 +22,18 @@ class PortalAccessibilityService : AccessibilityService() {
 
     private var observedWhatsAppAudio = false
     private var normalAudioSince = 0L
+    private var lastQuietPause = 0L
     private val audioMonitor = object : Runnable {
         override fun run() {
+            // Enforce the music schedule even when the microphone listener is stopped.
+            if (QuietSchedule.isQuiet(this@PortalAccessibilityService)) {
+                val now = SystemClock.elapsedRealtime()
+                if (lastQuietPause == 0L || now - lastQuietPause >= 30000) {
+                    musicControl.release()
+                    musicControl.execute("pause")
+                    lastQuietPause = now
+                }
+            } else lastQuietPause = 0L
             checkCallAudio()
             handler.postDelayed(this, 500L)
         }

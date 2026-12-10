@@ -15,7 +15,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** Briefly ducks other media while playing a soft confirmation at the new music volume. */
-class VolumeFeedback(context: Context) {
+class VolumeFeedback(private val context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private var track: AudioTrack? = null
@@ -27,7 +27,7 @@ class VolumeFeedback(context: Context) {
 
     fun play() {
         stop()
-        if (audio.mode != AudioManager.MODE_NORMAL) return
+        if (QuietSchedule.isQuiet(context) || audio.mode != AudioManager.MODE_NORMAL) return
         // The actual stream volume is never temporarily changed, so the beep samples
         // the new volume while only JStream's playback is attenuated by audio focus.
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -66,6 +66,10 @@ class VolumeFeedback(context: Context) {
             check(player.write(samples, 0, samples.size) == samples.size)
             // Allow the system's ducking ramp to finish before sounding the boop.
             handler.postDelayed({
+                if (QuietSchedule.isQuiet(context)) {
+                    stop()
+                    return@postDelayed
+                }
                 try {
                     player.play()
                     Log.i(TAG, "Volume feedback playing with music ducked")

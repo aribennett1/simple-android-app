@@ -24,6 +24,11 @@ class JStreamControl(private val context: Context) {
     private val timeout = Runnable { finish("JStream background connection timed out") }
 
     fun execute(command: String) {
+        if (QuietSchedule.isQuiet(context) && command != "pause") {
+            Log.i(TAG, "Command ignored during quiet period")
+            return
+        }
+        if (QuietSchedule.isQuiet(context)) volumeFeedback.stop()
         val audio = context.getSystemService(AudioManager::class.java)
         if (audio.mode != AudioManager.MODE_NORMAL) return
         if (command == "louder" || command == "quieter") {
@@ -57,6 +62,10 @@ class JStreamControl(private val context: Context) {
         handler.postDelayed(timeout, 8000)
         val connection = object : MediaBrowser.ConnectionCallback() {
             override fun onConnected() {
+                if (QuietSchedule.isQuiet(context) && command != "pause") {
+                    finish("Command cancelled at quiet-period boundary")
+                    return
+                }
                 val connected = browser ?: return
                 val controller = MediaController(context, connected.sessionToken)
                 if (command == "pause") {
@@ -73,6 +82,10 @@ class JStreamControl(private val context: Context) {
                     connected.subscribe("__HQ__", object : MediaBrowser.SubscriptionCallback() {
                         override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowser.MediaItem>) {
                             if (browser !== connected) return
+                            if (QuietSchedule.isQuiet(context)) {
+                                finish("Station change cancelled at quiet-period boundary")
+                                return
+                            }
                             val currentName = controller.metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)
                             val currentId = if (currentName != null) {
                                 children.firstOrNull { it.description.title?.toString() == currentName }?.mediaId
@@ -110,6 +123,7 @@ class JStreamControl(private val context: Context) {
         handler.removeCallbacksAndMessages(null)
         browser?.disconnect()
         browser = null
+        busy = false
     }
 
     private fun sendCommand(command: String) {

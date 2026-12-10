@@ -7,6 +7,12 @@ import android.content.Intent
 /** Shell-only command injection for device checks; absent from release builds. */
 class VoiceCommandTestReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.hasExtra("testQuietAt")) {
+            val value = intent.getLongExtra("testQuietAt", -1)
+            QuietSchedule.testNowMillis = value.takeIf { it >= 0 }
+            VoiceControlService.start(context)
+            return
+        }
         if (intent.hasExtra("testDnd")) {
             val notifications = context.getSystemService(android.app.NotificationManager::class.java)
             if (notifications.isNotificationPolicyAccessGranted) {

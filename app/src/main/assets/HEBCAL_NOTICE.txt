@@ -1,0 +1,9 @@
+Shabbos and Yom Tov quiet intervals are calculated locally using the bundled
+hebcal.js (@hebcal/core 5.9.8, GPLv2). Source is included at the repository root.
+Project: https://github.com/hebcal/hebcal-es6
+Calendar: 2025 through 2100, America/New_York, Diaspora.
+ZIP 21209 coordinates: 39.366522, -76.669726 (Hebcal ZIP lookup).
+Candle lighting: 18 minutes before sunset. End: 45 minutes after sunset.
+Adjacent Shabbos/Yom Tov observances stay disabled continuously.
+Regenerate with: node tools/generate-quiet-calendar.cjs
+Verify with: node tools/check-quiet-calendar.cjs

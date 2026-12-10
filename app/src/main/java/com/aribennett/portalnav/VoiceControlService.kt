@@ -24,15 +24,18 @@ class VoiceControlService : Service(), RecognitionListener {
     private var speech: SpeechService? = null
     private var destroyed = false
     private var armedUntil = 0L
+    private var quietMode: Boolean? = null
     private val monitor = object : Runnable {
         override fun run() {
             val audio = getSystemService(AudioManager::class.java)
-            if (audio.mode != AudioManager.MODE_NORMAL) {
+            val quiet = QuietSchedule.isQuiet(this@VoiceControlService)
+            if (quiet != quietMode) {
+                quietMode = quiet
+                Log.i("PortalQuiet", if (quiet) "Quiet period started: music and voice disabled" else "Quiet period ended: voice enabled; music stays paused")
+            }
+            if (quiet || audio.mode != AudioManager.MODE_NORMAL) {
                 // Android 9 allows only one microphone consumer; release it for calls.
-                speech?.shutdown()
-                speech = null
-                recognizer?.close()
-                recognizer = null
+                stopListening()
                 armedUntil = 0
             } else if (speech == null && model != null) {
                 startListening()
@@ -52,6 +55,7 @@ class VoiceControlService : Service(), RecognitionListener {
             .setContentText("Play, pause, louder, quieter, change station")
             .addAction(Notification.Action.Builder(null, "Stop listening", stop).build())
             .build())
+        handler.post(monitor)
         loader.execute {
             try {
                 val directory = File(filesDir, "voice-model")
@@ -64,8 +68,6 @@ class VoiceControlService : Service(), RecognitionListener {
                 handler.post {
                     if (destroyed) loaded.close() else {
                         model = loaded
-                        startListening()
-                        handler.post(monitor)
                     }
                 }
             } catch (e: Exception) {
@@ -87,6 +89,7 @@ class VoiceControlService : Service(), RecognitionListener {
     }
 
     private fun startListening() {
+        if (QuietSchedule.isQuiet(this)) return
         try {
             val grammar = "[\"hey portal\",\"hey portal play\",\"hey portal pause\",\"hey portal louder\",\"hey portal quieter\",\"hey portal change station\",\"play\",\"pause\",\"louder\",\"quieter\",\"change station\",\"[unk]\"]"
             recognizer = Recognizer(model, 16000f, grammar)
@@ -102,6 +105,10 @@ class VoiceControlService : Service(), RecognitionListener {
     override fun onFinalResult(hypothesis: String?) = handle(hypothesis)
     override fun onPartialResult(hypothesis: String?) = Unit
     private fun handle(json: String?) {
+        if (QuietSchedule.isQuiet(this)) {
+            armedUntil = 0
+            return
+        }
         val text = runCatching { JSONObject(json ?: "{}").optString("text").trim() }.getOrDefault("")
         val now = SystemClock.elapsedRealtime()
         val command = if (text.startsWith("hey portal")) {
@@ -119,10 +126,7 @@ class VoiceControlService : Service(), RecognitionListener {
     }
     override fun onError(exception: Exception?) {
         Log.e(TAG, "Speech error", exception)
-        speech?.shutdown()
-        speech = null
-        recognizer?.close()
-        recognizer = null
+        stopListening()
         handler.postDelayed({ if (!destroyed) startListening() }, 2000)
     }
     override fun onTimeout() = Unit
@@ -131,11 +135,20 @@ class VoiceControlService : Service(), RecognitionListener {
         return START_STICKY
     }
     override fun onBind(intent: Intent?) = null
+    private fun stopListening() {
+        // Vosk shutdown() releases AudioRecord but does not stop its reader thread.
+        // Cancel and join that thread before releasing the microphone or recognizer.
+        speech?.cancel()
+        speech?.shutdown()
+        speech = null
+        recognizer?.close()
+        recognizer = null
+    }
+
     override fun onDestroy() {
         destroyed = true
         handler.removeCallbacksAndMessages(null)
-        speech?.shutdown()
-        recognizer?.close()
+        stopListening()
         model?.close()
         loader.shutdown()
         super.onDestroy()
