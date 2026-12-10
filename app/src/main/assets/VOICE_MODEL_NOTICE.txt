@@ -1,0 +1,7 @@
+Offline voice recognition uses Vosk Android 0.3.47 and vosk-model-small-en-us-0.15.
+Vosk and this model are distributed under the Apache License, Version 2.0.
+Project: https://alphacephei.com/vosk/
+Model source: https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+License: https://www.apache.org/licenses/LICENSE-2.0
+JNA (transitive dependency) is available under LGPL 2.1 or Apache 2.0; this app uses Apache 2.0.
+JNA: https://github.com/java-native-access/jna

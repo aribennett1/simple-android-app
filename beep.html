@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portal tone tester</title>
+<style>
+    body {
+        font: 16px system-ui;
+        max-width: 540px;
+        margin: 40px auto;
+        padding: 20px;
+        background: #16181d;
+        color: #eee;
+    }
+
+    label {
+        display: block;
+        margin-top: 24px;
+    }
+
+    output {
+        float: right;
+        font-variant-numeric: tabular-nums;
+    }
+
+    input {
+        width: 100%;
+        margin-top: 12px;
+    }
+
+    button {
+        padding: 12px 18px;
+        margin: 24px 8px 12px 0;
+        font: inherit;
+        cursor: pointer;
+    }
+
+    textarea {
+        box-sizing: border-box;
+        width: 100%;
+        height: 220px;
+        padding: 12px;
+        font: 14px monospace;
+    }
+
+    p {
+        color: #b8bec9;
+    }
+</style>
+
+<h1>Portal tone tester</h1>
+<p>Starts with the current deeper tone. Preview loudness also depends
+    on your computer’s volume.</p>
+
+<label for="pitch">Pitch <output id="pitchValue"></output></label>
+<input id="pitch" type="range" min="100" max="800" step="5" value="220">
+
+<label for="duration">Length <output id="durationValue"></output></label>
+<input id="duration" type="range" min="60" max="1000" step="10" value="180">
+
+<label for="bass">Bass weight <output id="bassValue"></output></label>
+<input id="bass" type="range" min="50" max="100" step="1" value="90">
+
+<label for="level">Tone strength <output id="levelValue"></output></label>
+<input id="level" type="range" min="5" max="100" step="1" value="92">
+
+<p>Higher bass weight favors the deep note. Lower values add more
+    of the brighter octave.</p>
+
+<button id="play">▶ Play</button>
+<button id="export">Export settings</button>
+<textarea id="result" readonly aria-label="Exported settings" placeholder="Your settings will appear here."></textarea>
+<p id="status" role="status"></p>
+
+<script>
+    const $ = id => document.getElementById(id);
+    let context;
+    let playing;
+
+    function settings() {
+        return {
+            frequencyHz: Number($("pitch").value),
+            durationMs: Number($("duration").value),
+            fundamentalMix: Number($("bass").value) / 100,
+            peakAmplitude: Math.round(
+                Number($("level").value) / 100 * 32767
+            ),
+            envelope: "sine-squared",
+            sampleRateHz: 16000
+        };
+    }
+
+    function update() {
+        $("pitchValue").textContent = $("pitch").value + " Hz";
+        $("durationValue").textContent = $("duration").value + " ms";
+        $("bassValue").textContent = $("bass").value + "%";
+        $("levelValue").textContent = $("level").value + "%";
+    }
+
+    for (const id of ["pitch", "duration", "bass", "level"]) {
+        $(id).addEventListener("input", update);
+    }
+
+    $("play").onclick = async () => {
+        try {
+            context ||= new (
+                window.AudioContext || window.webkitAudioContext
+            )();
+            await context.resume();
+
+            if (playing) {
+                playing.stop();
+                playing.disconnect();
+                playing = null;
+            }
+
+            const s = settings();
+            const count = Math.round(s.sampleRateHz * s.durationMs / 1000);
+            const buffer = context.createBuffer(1, count, s.sampleRateHz);
+            const samples = buffer.getChannelData(0);
+
+            for (let i = 0; i < count; i++) {
+                const t = i / s.sampleRateHz;
+                const fade = Math.sin(Math.PI * i / (count - 1));
+                const fundamental = Math.sin(2 * Math.PI * s.frequencyHz * t);
+                const octave = Math.sin(4 * Math.PI * s.frequencyHz * t);
+
+                samples[i] = (s.peakAmplitude / 32768) * fade * fade *
+                    (s.fundamentalMix * fundamental +
+                        (1 - s.fundamentalMix) * octave);
+            }
+
+            const source = context.createBufferSource();
+            source.buffer = buffer;
+            source.connect(context.destination);
+            playing = source;
+            source.onended = () => {
+                source.disconnect();
+                if (playing === source) playing = null;
+            };
+            source.start();
+            $("status").textContent = "";
+        } catch (error) {
+            $("status").textContent = "Audio unavailable: " + error.message;
+        }
+    };
+
+    $("export").onclick = async () => {
+        const text = JSON.stringify(settings(), null, 2);
+        $("result").value = text;
+        $("result").select();
+
+        try {
+            await navigator.clipboard.writeText(text);
+            $("status").textContent = "Copied! Paste the settings into our chat.";
+        } catch {
+            $("status").textContent =
+                "Settings selected. Copy them and paste into our chat.";
+        }
+    };
+
+    update();
+</script>
+
+</html>

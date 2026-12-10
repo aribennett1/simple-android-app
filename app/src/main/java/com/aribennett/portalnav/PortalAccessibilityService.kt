@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityEvent
 
 class PortalAccessibilityService : AccessibilityService() {
+    private val musicControl by lazy { JStreamControl(this) }
     private val handler = Handler(Looper.getMainLooper())
     private var state = CallState.IDLE
     private var lastIncomingAt = 0L
@@ -30,6 +31,7 @@ class PortalAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        VoiceControlService.start(this)
         handler.removeCallbacks(audioMonitor)
         handler.post(audioMonitor)
         Log.i(TAG, "Accessibility service connected")
@@ -43,6 +45,7 @@ class PortalAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        musicControl.release()
         if (instance === this) {
             instance = null
         }
@@ -175,6 +178,12 @@ class PortalAccessibilityService : AccessibilityService() {
 
         @Volatile
         private var instance: PortalAccessibilityService? = null
+
+        fun musicCommand(command: String) {
+            instance?.let { service ->
+                service.handler.post { service.musicControl.execute(command) }
+            }
+        }
 
     }
 }

@@ -1,0 +1,15 @@
+# Local Gradle and Kotlin caches
+.gradle/
+.kotlin/
+
+# Generated Android build outputs
+build/
+**/build/
+*.apk
+*.aab
+
+# Local SDK and IDE configuration
+local.properties
+.idea/
+*.iml
+.DS_Store

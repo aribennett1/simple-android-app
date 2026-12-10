@@ -30,12 +30,24 @@ class MainActivity : Activity() {
         })
 
         setContentView(root)
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 42)
+        } else {
+            VoiceControlService.start(this)
+        }
         startAppliance()
     }
 
     override fun onResume() {
         super.onResume()
         startAppliance()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 42 && grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            VoiceControlService.start(this)
+        }
     }
 
     private fun startAppliance() {
