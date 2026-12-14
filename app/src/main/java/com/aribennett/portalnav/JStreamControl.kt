@@ -38,10 +38,15 @@ class JStreamControl(private val context: Context) {
                 // Portal's relative adjustment path attempts a ringer-mode change
                 // during scheduled DND. Set only the media index instead.
                 val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val minimum = audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+                val maximum = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val voiceMaximum = (maximum * AppConfig.VOICE_VOLUME_MAX_PERCENT / 100)
+                    .coerceIn(minimum, maximum)
+                // A manually selected volume above the cap stays under manual control.
+                if (command == "louder" && before >= voiceMaximum) return
                 val step = if (command == "louder") 1 else -1
                 val target = (before + step).coerceIn(
-                    audio.getStreamMinVolume(AudioManager.STREAM_MUSIC),
-                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+                    minimum, if (command == "louder") voiceMaximum else maximum)
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
                 // Portal couples media and ringer volume. Retain the user's DND
                 // filter if the firmware changes it while applying the media index.
