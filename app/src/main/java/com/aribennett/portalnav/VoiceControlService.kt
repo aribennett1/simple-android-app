@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.*
 import android.util.Log
-import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
@@ -23,7 +22,7 @@ class VoiceControlService : Service(), RecognitionListener {
     private var recognizer: Recognizer? = null
     private var speech: SpeechService? = null
     private var destroyed = false
-    private var armedUntil = 0L
+    private val validator = VoiceCommandValidator(AppConfig.VOICE_CONFIDENCE_THRESHOLD, AppConfig.VOICE_ACTIVATION_WINDOW_MS)
     private var quietMode: Boolean? = null
     private val monitor = object : Runnable {
         override fun run() {
@@ -36,7 +35,7 @@ class VoiceControlService : Service(), RecognitionListener {
             if (quiet || audio.mode != AudioManager.MODE_NORMAL) {
                 // Android 9 allows only one microphone consumer; release it for calls.
                 stopListening()
-                armedUntil = 0
+                validator.reset()
             } else if (speech == null && model != null) {
                 startListening()
             }
@@ -89,11 +88,13 @@ class VoiceControlService : Service(), RecognitionListener {
     }
 
     private fun startListening() {
-        if (QuietSchedule.isQuiet(this)) return
+        if (destroyed || speech != null || QuietSchedule.isQuiet(this) ||
+            getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL) return
         try {
             val grammar = "[\"hey portal\",\"hey portal play\",\"hey portal pause\",\"hey portal louder\",\"hey portal quieter\",\"hey portal change station\",\"play\",\"pause\",\"louder\",\"quieter\",\"change station\",\"[unk]\"]"
-            recognizer = Recognizer(model, 16000f, grammar)
+            recognizer = Recognizer(model, 16000f, grammar).also { it.setWords(true) }
             speech = SpeechService(recognizer, 16000f).also { it.startListening(this) }
+            diagnostic("listening_started")
             Log.i(TAG, "Listening for Hey Portal")
         } catch (e: Exception) {
             Log.e(TAG, "Cannot start microphone", e)
@@ -103,25 +104,27 @@ class VoiceControlService : Service(), RecognitionListener {
 
     override fun onResult(hypothesis: String?) = handle(hypothesis)
     override fun onFinalResult(hypothesis: String?) = handle(hypothesis)
-    override fun onPartialResult(hypothesis: String?) = Unit
+    override fun onPartialResult(hypothesis: String?) = Unit // Never act on incomplete hypotheses.
     private fun handle(json: String?) {
-        if (QuietSchedule.isQuiet(this)) {
-            armedUntil = 0
+        val now = SystemClock.elapsedRealtime()
+        val result = VoiceCommandValidator.parse(json)
+        diagnostic("recognition", now, "text=${result?.text} words=${result?.words}")
+        val audio = getSystemService(AudioManager::class.java)
+        if (destroyed || speech == null || QuietSchedule.isQuiet(this) || audio.mode != AudioManager.MODE_NORMAL) {
+            validator.reset()
+            diagnostic("rejected", now, "reason=recognition_disabled")
             return
         }
-        val text = runCatching { JSONObject(json ?: "{}").optString("text").trim() }.getOrDefault("")
-        val now = SystemClock.elapsedRealtime()
-        val command = if (text.startsWith("hey portal")) {
-            armedUntil = now + 5000
-            text.removePrefix("hey portal").trim()
-        } else if (now <= armedUntil) text else return
-        if (command in setOf("play", "pause", "louder", "quieter", "change station")) {
-            armedUntil = 0
-            val audio = getSystemService(AudioManager::class.java)
-            if (audio.mode == AudioManager.MODE_NORMAL) {
-                Log.i(TAG, "Command: $command")
-                PortalAccessibilityService.musicCommand(command)
-            }
+        val decision = validator.evaluate(result, now)
+        if (decision.wakeActivated) diagnostic("wake_activated", now, "")
+        diagnostic(if (decision.command != null) "accepted" else if (decision.wakeActivated) "armed" else "rejected",
+            now, "reason=${decision.reason} command=${decision.command}")
+        decision.command?.let { PortalAccessibilityService.musicCommand(it) }
+    }
+
+    private fun diagnostic(event: String, now: Long = SystemClock.elapsedRealtime(), detail: String = "") {
+        if (AppConfig.VOICE_DIAGNOSTICS_ENABLED) {
+            Log.d(TAG, "timestampMs=${System.currentTimeMillis()} elapsedMs=$now state=${validator.state(now)} event=$event $detail")
         }
     }
     override fun onError(exception: Exception?) {
@@ -129,13 +132,18 @@ class VoiceControlService : Service(), RecognitionListener {
         stopListening()
         handler.postDelayed({ if (!destroyed) startListening() }, 2000)
     }
-    override fun onTimeout() = Unit
+    override fun onTimeout() {
+        validator.reset()
+        diagnostic("recognition_timeout")
+    }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") stopSelf()
         return START_STICKY
     }
     override fun onBind(intent: Intent?) = null
     private fun stopListening() {
+        validator.reset()
+        if (speech != null) diagnostic("listening_stopped")
         // Vosk shutdown() releases AudioRecord but does not stop its reader thread.
         // Cancel and join that thread before releasing the microphone or recognizer.
         speech?.cancel()
